@@ -21,7 +21,7 @@
     "@angular/material": "^22.3.2",
     "@angular/platform-browser": "^22.3.2",
     "@angular/router": "^22.3.2",
-    "@arkade-os/sdk": "^0.5.15",
+    "@arkade-os/sdk": "^0.5.21",
     "@scure/bip39": "^2.4.0",
     "@scure/btc-signer": "2.4.1",
     "qrcode": "^1.5.4",
