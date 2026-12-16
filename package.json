@@ -49,7 +49,7 @@
     },
     "dependencies": {
         "@arkade-os/sdk": "^0.5.22",
-        "@scure/bip39": "^2.4.0",
+        "@scure/bip39": "^2.5.0",
         "@scure/btc-signer": "2.4.1",
         "eventsource": "^5.1.7"
     },
