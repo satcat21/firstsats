@@ -1,68 +1,56 @@
-# Dependabot answers the question `npm audit` in CI cannot: it watches the
-# lockfile continuously and opens a PR when a fix lands upstream, rather than
-# only failing at the moment someone happens to push.
+# Dependabot opens a PR when a newer release or a security fix lands for a
+# pinned dependency, instead of waiting for someone to run the bump procedure
+# in docs/MAINTENANCE_GUIDE.md.
 #
 # Enable "Dependabot alerts" and "Dependabot security updates" in the
 # repository's Settings > Code security for the security half of this to work.
+#
+# Every pin must install on a Pi Zero 1 WH (ARMv6) and run under gevent's
+# monkey-patching. Dependabot checks neither, so a PR is a proposal: run
+# tools/check_wheels.py and the test steps of the maintenance guide first.
+#
+# apt-requirements.txt is not covered: Dependabot has no apt support, and
+# .github/workflows/check-apt-pins.yml watches those pins instead.
 
 version: 2
 updates:
-  - package-ecosystem: npm
+  - package-ecosystem: pip
     directory: "/"
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    commit-message:
+      prefix: deps
     groups:
-      # One PR for routine dev-tooling bumps instead of five.
-      dev-dependencies:
-        dependency-type: development
-        update-types: ["minor", "patch"]
-    # Pinned to the version @arkade-os/sdk pins, not a range.
-    #
-    # The SDK depends on an exact @scure/btc-signer, so a caret here resolves
-    # to a newer one and npm keeps both -- two copies of a Bitcoin library,
-    # plus duplicate @noble/curves and @scure/base under it. Measured at 280 KB
-    # of raw bundle, enough to push the web app past its own size budget. We
-    # use one function from it (address decoding), so there is nothing to gain
-    # on the other side of that trade. Bump it when the SDK does.
-    ignore:
-      - dependency-name: "@scure/btc-signer"
-    labels: ["dependencies"]
-
-  # The Angular front end is a separate npm project with its own lockfile.
-  - package-ecosystem: npm
-    directory: "/apps/web"
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
-    groups:
-      # Every @angular/* package in one PR, runtime and tooling together.
+      # Pillow and gevent are built from source on ARMv6, since piwheels'
+      # builds crash there with SIGILL, which takes 20-40 minutes each and
+      # needs a real Pi Zero to test. One PR each, never batched.
       #
-      # `compiler-cli` declares an exact peer on `compiler` -- 22.1.6 wants
-      # 22.1.6, not ^22.1.6 -- so the two have to move in the same commit. They
-      # were not: `compiler` is a dependency and `compiler-cli` a
-      # devDependency, the dev-dependencies group claimed the dev half despite
-      # this group being declared first, and the toolchain split across two PRs
-      # that merged at different times. Every run in between had a skew that
-      # `npm ci` refuses to resolve. Excluding them below is what keeps the
-      # group whole.
-      angular:
-        patterns: ["@angular/*"]
-      dev-dependencies:
-        dependency-type: development
+      # Declared first and excluded below: the general group would otherwise
+      # take any minor or patch bump of them along with everything else.
+      armv6-source-builds:
+        patterns: ["pillow", "gevent"]
+      # One PR for routine minor and patch bumps instead of a dozen.
+      python-minor-patch:
         update-types: ["minor", "patch"]
-        exclude-patterns: ["@angular/*"]
-    # TypeScript is pinned by Angular here, not by us. The compiler-cli declares
-    # a peer dependency of >=6.0 <6.1. The root project has no Angular and tracks TypeScript 7 freely.
+        exclude-patterns: ["pillow", "gevent"]
     ignore:
-      - dependency-name: typescript
+      # Held at 6.x: watchdog 7 rewrote SkipRepeatsQueue.put to read
+      # self.maxsize > 0 and self.mutex. Under gevent, queue.Queue is gevent's
+      # queue, which stores an unbounded maxsize as None and has no mutex, so
+      # the config file watcher died on its first event. Raise only after
+      # testing under gevent.
+      - dependency-name: watchdog
         update-types: ["version-update:semver-major"]
-      # Pinned to the SDK's exact version; see the root project above.
-      - dependency-name: "@scure/btc-signer"
-    labels: ["dependencies", "web"]
+      # Held at 6.0.0: no ARMv6 wheel is published after it, so any newer
+      # release is a source build on every Pi Zero install.
+      - dependency-name: psutil
+    labels: ["dependencies"]
 
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
       interval: monthly
+    commit-message:
+      prefix: ci
     labels: ["dependencies", "ci"]
