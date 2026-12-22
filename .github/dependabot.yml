@@ -1,56 +1,85 @@
 # Dependabot opens a PR when a newer release or a security fix lands for a
-# pinned dependency, instead of waiting for someone to run the bump procedure
-# in docs/MAINTENANCE_GUIDE.md.
+# dependency, instead of waiting for someone to notice. `npm audit` in CI only
+# fails at the moment someone pushes; this watches the lockfiles continuously.
 #
 # Enable "Dependabot alerts" and "Dependabot security updates" in the
 # repository's Settings > Code security for the security half of this to work.
 #
-# Every pin must install on a Pi Zero 1 WH (ARMv6) and run under gevent's
-# monkey-patching. Dependabot checks neither, so a PR is a proposal: run
-# tools/check_wheels.py and the test steps of the maintenance guide first.
+# CI runs on every PR (lint, typecheck, tests, audit and the web build), so a
+# green Dependabot PR has passed the same gates as any other. Locally, the
+# equivalent is `npm run verify:all`.
 #
-# apt-requirements.txt is not covered: Dependabot has no apt support, and
-# .github/workflows/check-apt-pins.yml watches those pins instead.
+# There are two npm projects with separate lockfiles: the CLI and library at
+# the root, and the Angular web app in apps/web. Both depend on
+# @arkade-os/sdk, so an SDK release arrives as two PRs; merge them together
+# so the CLI and the web app stay on the same SDK.
 
 version: 2
 updates:
-  - package-ecosystem: pip
+  # The CLI and library at the root.
+  - package-ecosystem: npm
     directory: "/"
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
-    commit-message:
-      prefix: deps
     groups:
-      # Pillow and gevent are built from source on ARMv6, since piwheels'
-      # builds crash there with SIGILL, which takes 20-40 minutes each and
-      # needs a real Pi Zero to test. One PR each, never batched.
-      #
-      # Declared first and excluded below: the general group would otherwise
-      # take any minor or patch bump of them along with everything else.
-      armv6-source-builds:
-        patterns: ["pillow", "gevent"]
-      # One PR for routine minor and patch bumps instead of a dozen.
-      python-minor-patch:
+      # One PR for routine dev-tooling bumps (biome, vitest, tsx, ...)
+      # instead of one each.
+      dev-dependencies:
+        dependency-type: development
         update-types: ["minor", "patch"]
-        exclude-patterns: ["pillow", "gevent"]
     ignore:
-      # Held at 6.x: watchdog 7 rewrote SkipRepeatsQueue.put to read
-      # self.maxsize > 0 and self.mutex. Under gevent, queue.Queue is gevent's
-      # queue, which stores an unbounded maxsize as None and has no mutex, so
-      # the config file watcher died on its first event. Raise only after
-      # testing under gevent.
-      - dependency-name: watchdog
-        update-types: ["version-update:semver-major"]
-      # Held at 6.0.0: no ARMv6 wheel is published after it, so any newer
-      # release is a source build on every Pi Zero install.
-      - dependency-name: psutil
+      # Pinned to the exact version @arkade-os/sdk pins (2.4.1), not a range.
+      #
+      # The SDK depends on an exact @scure/btc-signer, so any other version
+      # here makes npm install two copies of a Bitcoin library, plus
+      # duplicate @noble/curves and @scure/base under it: about 280 KB of
+      # raw bundle, enough to push the web app past its size budget. We use
+      # one function from it (address decoding), so a newer version gains us
+      # nothing. Bump it by hand when the SDK does.
+      - dependency-name: "@scure/btc-signer"
     labels: ["dependencies"]
 
+  # The Angular web app, a separate npm project with its own lockfile.
+  - package-ecosystem: npm
+    directory: "/apps/web"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # Every @angular/* package in one PR, runtime and tooling together.
+      #
+      # @angular/compiler-cli declares an exact peer on @angular/compiler
+      # (22.2.4 wants 22.2.4, not ^22.2.4), so the two must move in the same
+      # commit. compiler is a dependency and compiler-cli a devDependency, and
+      # without the exclude below the dev-dependencies group takes the dev
+      # half even though this group is declared first. The toolchain then
+      # splits across two PRs, and `npm ci` fails until both are merged.
+      angular:
+        patterns: ["@angular/*"]
+      dev-dependencies:
+        dependency-type: development
+        update-types: ["minor", "patch"]
+        exclude-patterns: ["@angular/*"]
+    ignore:
+      # Angular sets the TypeScript version here, not us: compiler-cli
+      # declares a peer of ">=6.0 <6.1", so a minor bump breaks the build as
+      # surely as a major one. Patches only; raise it by hand when an Angular
+      # release allows it. The root project has no Angular and is on
+      # TypeScript 7.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # Pinned to the SDK's exact version; see the root project above.
+      - dependency-name: "@scure/btc-signer"
+    labels: ["dependencies", "web"]
+
+  # Actions used by the CI, CodeQL and Pages workflows.
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
       interval: monthly
-    commit-message:
-      prefix: ci
+    groups:
+      # One PR a month instead of one per action.
+      actions:
+        patterns: ["*"]
     labels: ["dependencies", "ci"]
